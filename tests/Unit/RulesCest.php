@@ -34,6 +34,7 @@ use Assegai\Validation\Rules\RegexValidationRule;
 use Assegai\Validation\Rules\RequiredValidationRule;
 use Assegai\Validation\Rules\StringValidationRule;
 use Assegai\Validation\Rules\URLValidationRule;
+use libphonenumber\PhoneNumberUtil;
 use Tests\Support\UnitTester;
 
 class RulesCest
@@ -468,6 +469,18 @@ class RulesCest
     $I->assertTrue($rule->passes("0161 496 0000"));
     $I->assertFalse($rule->passes("+260 211 000 000"));
     $I->assertNotEmpty($rule->getErrorMessage());
+  }
+
+  public function validateParsedPhoneNumbersAndRegionOverrides(UnitTester $I): void
+  {
+    $rule = new PhoneNumberValidationRule('ZM');
+    $number = PhoneNumberUtil::getInstance()->parse('+41 44 668 18 00', 'CH');
+
+    $I->assertFalse($rule->passes($number));
+    $I->assertTrue($rule->passes($number, 'CH'));
+    $I->assertTrue($rule->passes('044 668 18 00', 'CH'));
+    $I->assertFalse($rule->passes($number));
+    $I->assertFalse($rule->passes(12345));
   }
 
   public function checkTheRegexValidationRule(UnitTester $I): void
