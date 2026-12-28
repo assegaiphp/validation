@@ -2,6 +2,7 @@
 
 namespace Assegai\Validation;
 
+use Assegai\Validation\Attributes\IsOptional;
 use Assegai\Validation\Attributes\ValidationAttribute;
 use Assegai\Validation\Interfaces\IValidationRule;
 use Assegai\Validation\Rules\AlphaNumericValidationRule;
@@ -23,6 +24,7 @@ use Assegai\Validation\Rules\RegexValidationRule;
 use Assegai\Validation\Rules\RequiredValidationRule;
 use Assegai\Validation\Rules\StringValidationRule;
 use Assegai\Validation\Rules\URLValidationRule;
+use ReflectionAttribute;
 use ReflectionClass;
 use ReflectionException;
 use ReflectionProperty;
@@ -183,7 +185,9 @@ class Validator
   }
 
   /**
-   * @param string|object $classOrObject
+   * Validate the supplied object as it is. Pass a class name to validate its defaults.
+   *
+   * @param class-string|object $classOrObject
    * @param array $errors
    * @return bool
    * @throws ReflectionException
@@ -191,14 +195,19 @@ class Validator
   public static function validateClass(string|object $classOrObject, array &$errors = []): bool
   {
     $classReflection = new ReflectionClass($classOrObject);
+    $instance = is_object($classOrObject) ? $classOrObject : null;
 
     foreach ($classReflection->getProperties(ReflectionProperty::IS_PUBLIC) as $property)
     {
-      if (self::propertyHasValidationAttributes($property))
+      if ($instance === null && !$property->isStatic() && self::hasValidationAttributes($property))
       {
-        $errorList = [];
-        self::propertyPasses($property, $errorList);
-        $errors = array_merge($errors, $errorList);
+        $instance = $classReflection->newInstance();
+      }
+
+      $propertyErrors = [];
+      if (!self::validateProperty($property, $instance, $propertyErrors))
+      {
+        array_push($errors, ...$propertyErrors);
       }
     }
 
@@ -211,41 +220,64 @@ class Validator
    * @param ReflectionProperty $property The property to check.
    * @return bool Returns TRUE if the property has validation attributes, otherwise FALSE.
    */
+  protected static function hasValidationAttributes(ReflectionProperty $property): bool
+  {
+    return $property->getAttributes(ValidationAttribute::class, ReflectionAttribute::IS_INSTANCEOF) !== [];
+  }
+
+  /** @deprecated Use hasValidationAttributes() instead. Scheduled for removal in 0.13.0. */
   protected static function propertyHasValidationAttributes(ReflectionProperty $property): bool
   {
-    $attributes = $property->getAttributes();
+    return self::hasValidationAttributes($property);
+  }
 
-    foreach ($attributes as $attribute)
-    {
-      if (is_subclass_of($attribute->getName(), ValidationAttribute::class))
-      {
-        return true;
-      }
-    }
-
-    return false;
+  /** @deprecated Use validateProperty() instead. Scheduled for removal in 0.13.0. */
+  protected static function propertyPasses(ReflectionProperty $property, array &$errors = []): bool
+  {
+    return self::validateProperty($property, null, $errors);
   }
 
   /**
    * Validates the given property.
    *
    * @param ReflectionProperty $property The property to validate.
-   * @param array $errors The list of errors.
+   * @param object|null $instance The supplied DTO, or null to validate the declaring class defaults.
+   * @param string[] $errors The list of errors.
    * @return bool Returns TRUE if the property passes validation, otherwise FALSE.
    */
-  protected static function propertyPasses(ReflectionProperty $property, array &$errors = []): bool
+  protected static function validateProperty(ReflectionProperty $property, ?object $instance = null, array &$errors = []): bool
   {
     $errors = [];
-
-    foreach ($property->getAttributes() as $attribute)
+    $attributes = $property->getAttributes(ValidationAttribute::class, ReflectionAttribute::IS_INSTANCEOF);
+    if (!$attributes)
     {
-      if (is_subclass_of($attribute->getName(), ValidationAttribute::class))
+      return true;
+    }
+
+    if (!$property->isStatic())
+    {
+      $instance ??= $property->getDeclaringClass()->newInstance();
+    }
+    $value = $property->isVirtual() || $property->isInitialized($instance)
+      ? $property->getValue($instance)
+      : null;
+
+    if ($value === null && $property->getAttributes(IsOptional::class, ReflectionAttribute::IS_INSTANCEOF))
+    {
+      return true;
+    }
+
+    foreach ($attributes as $attribute)
+    {
+      $validator = $attribute->newInstance();
+      if ($validator instanceof IsOptional)
       {
-        $attributeInstance = $attribute->newInstance();
-        if (!$attributeInstance->getRule()->passes($property->getValue(new $property->class)))
-        {
-          $errors[] = $attributeInstance->getRule()->getErrorMessage();
-        }
+        continue;
+      }
+      $rule = $validator->getRule();
+      if (!$rule->passes($value))
+      {
+        $errors[] = $rule->getErrorMessage();
       }
     }
 
