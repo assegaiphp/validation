@@ -24,6 +24,7 @@ use Assegai\Validation\Rules\RegexValidationRule;
 use Assegai\Validation\Rules\RequiredValidationRule;
 use Assegai\Validation\Rules\StringValidationRule;
 use Assegai\Validation\Rules\URLValidationRule;
+use PropertyHookType;
 use ReflectionAttribute;
 use ReflectionClass;
 use ReflectionException;
@@ -195,13 +196,15 @@ class Validator
   public static function validateClass(string|object $classOrObject, array &$errors = []): bool
   {
     $classReflection = new ReflectionClass($classOrObject);
-    $instance = is_object($classOrObject) ? $classOrObject : null;
+    $defaults = [];
 
     foreach ($classReflection->getProperties(ReflectionProperty::IS_PUBLIC) as $property)
     {
+      $instance = is_object($classOrObject) ? $classOrObject : null;
       if ($instance === null && !$property->isStatic() && self::hasValidationAttributes($property))
       {
-        $instance = $classReflection->newInstance();
+        $owner = $property->getDeclaringClass();
+        $instance = $defaults[$owner->getName()] ??= $owner->newInstance();
       }
 
       $propertyErrors = [];
@@ -258,7 +261,7 @@ class Validator
     {
       $instance ??= $property->getDeclaringClass()->newInstance();
     }
-    $value = $property->isVirtual() || $property->isInitialized($instance)
+    $value = $property->hasHook(PropertyHookType::Get) || $property->isInitialized($instance)
       ? $property->getValue($instance)
       : null;
 

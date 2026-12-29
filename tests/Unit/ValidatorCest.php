@@ -80,6 +80,60 @@ class ValidatorCest
     $I->assertFalse(Validator::validateClass($dto));
     $dto->email = 'changed@example.com';
     $I->assertTrue(Validator::validateClass($dto));
+    $I->assertTrue(Validator::validateClass($dto::class));
+  }
+
+  public function validateClassDefaultsOnEachDeclaringClass(UnitTester $I): void
+  {
+    $dto = new class extends IncompleteValidMockDto {
+      #[IsEmail] public string $secondary = 'second@example.com';
+
+      public function __construct()
+      {
+        $this->email = 'invalid';
+      }
+    };
+
+    $I->assertTrue(Validator::validateClass($dto::class));
+    $I->assertFalse(Validator::validateClass($dto));
+    $dto->email = 'valid@example.com';
+    $dto->secondary = 'invalid';
+    $I->assertFalse(Validator::validateClass($dto));
+  }
+
+  public function validateBackedGetterValuesBeforeStorageIsInitialized(UnitTester $I): void
+  {
+    $dto = new class {
+      public int $reads = 0;
+
+      #[IsEmail, IsNotEmpty]
+      public string $email {
+        get {
+          ++$this->reads;
+          return $this->email ?? 'valid@example.com';
+        }
+      }
+    };
+
+    $I->assertTrue(Validator::validateClass($dto));
+    $I->assertSame(1, $dto->reads);
+    $dto->email = 'invalid';
+    $I->assertFalse(Validator::validateClass($dto));
+    $I->assertSame(2, $dto->reads);
+  }
+
+  public function validateOptionalBackedGetterWhenItReturnsAValue(UnitTester $I): void
+  {
+    $dto = new class {
+      #[IsEmail, IsOptional]
+      public ?string $email {
+        get => $this->email ?? 'invalid';
+      }
+    };
+
+    $I->assertFalse(Validator::validateClass($dto));
+    $dto->email = 'valid@example.com';
+    $I->assertTrue(Validator::validateClass($dto));
   }
 
   public function validatePromotedAndOptionalProperties(UnitTester $I): void
